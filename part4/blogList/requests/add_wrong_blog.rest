@@ -1,0 +1,9 @@
+POST http://localhost:3003/api/blogs 
+content-Type: application/json
+
+{
+    "title": "eaaeeeea", 
+    "author":"51346351",
+    "url": "https://www.azerazerzer.com",
+    "likes": "abc"
+}
