@@ -3,6 +3,7 @@ const supertest = require('supertest')
 const app = require('../app')
 const Blog = require('../models/blog')
 const helper = require('./test_helper')
+const bcrypt = require('bcrypt')
 
 const api = supertest(app)
 
@@ -12,8 +13,9 @@ const User = require('../models/user')
 beforeEach(async () => {
   await Blog.deleteMany({})
   await User.deleteMany({})
-
-  const user = await new User({ username: 'root', passwordHash: 'x' }).save()
+  
+  const passwordHash = await bcrypt.hash('sekret', 10)
+  const user = await new User({ username: 'root', passwordHash, user:'root' }).save()
   const blogs = helper.initialBlogs.map(b => ({ ...b, user: user._id }))
   await Blog.insertMany(blogs)
 })
@@ -47,6 +49,28 @@ describe('when there is initially some blogs saved', () => {
 
 
 describe('addition of a new note', () => {
+
+  let login
+
+  beforeEach(async () => {
+    await api
+      .post('/api/users')
+      .send({
+        'username': 'test',
+        'name': 'test test',
+        'password': '1234'
+      })
+      .expect(201)
+      .expect('Content-Type', /application\/json/)
+
+    login = await api
+      .post('/api/login')
+      .send({
+        'username': 'test',
+        'password': '1234'
+      })
+  })
+
   // vérifie qu'une requête HTTP POST à l'URL /api/blogs crée avec succès un nouvel article de blog (4.10)
   test('Test du POST', async () => {
     const newBlog = {
@@ -59,13 +83,33 @@ describe('addition of a new note', () => {
     await api
       .post('/api/blogs')
       .send(newBlog)
+      .set('Authorization', `Bearer ${login.body.token}`)
       .expect(201)
       .expect('Content-Type', /application\/json/)
+
 
     const blogsAtEnd = await helper.blogsInDb()
     expect(blogsAtEnd).toHaveLength(helper.initialBlogs.length + 1)
     const titles = blogsAtEnd.map(b => b.title)
     expect(titles).toContain('Canonical string reduction 2')
+  })
+
+  // vérifie qu'une requête HTTP POST à l'URL /api/blogs sans token donne une erreur 401 sans créer de nouveau blog (4.23)
+  test('Test du POST sans token', async () => {
+    const newBlog = {
+      title: 'Canonical string reduction 2',
+      author: 'Edsger W. Dijkstre',
+      url: 'http://www.u.arizona.edu/~rubinson/copyright_violations/Canonical_string_reduction_2.html',
+      likes: 18,
+    }
+
+    await api
+      .post('/api/blogs')
+      .send(newBlog)
+      .expect(401)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    expect(blogsAtEnd).toHaveLength(helper.initialBlogs.length)
   })
 
   // vérifie que si la propriété likes est manquante dans la requête, elle prendra par défaut la valeur 0 (4.11)
@@ -79,6 +123,7 @@ describe('addition of a new note', () => {
     const response = await api
       .post('/api/blogs')
       .send(newBlog)
+      .set('Authorization', `Bearer ${login.body.token}`)
       .expect(201)
       .expect('Content-Type', /application\/json/)
 
@@ -89,7 +134,11 @@ describe('addition of a new note', () => {
   test('fails with 400 if title is missing', async () => {
     const newBlog = { author: 'Edsger W. Dijkstra', url: 'http://example.com' }
 
-    await api.post('/api/blogs').send(newBlog).expect(400)
+    await api
+      .post('/api/blogs')
+      .send(newBlog)
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .expect(400)
 
     const blogsAtEnd = await helper.blogsInDb()
     expect(blogsAtEnd).toHaveLength(helper.initialBlogs.length)
@@ -98,7 +147,11 @@ describe('addition of a new note', () => {
   test('fails with 400 if url is missing', async () => {
     const newBlog = { author: 'Edsger W. Dijkstra', title: 'No url' }
 
-    await api.post('/api/blogs').send(newBlog).expect(400)
+    await api
+      .post('/api/blogs')
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .send(newBlog)
+      .expect(400)
 
     const blogsAtEnd = await helper.blogsInDb()
     expect(blogsAtEnd).toHaveLength(helper.initialBlogs.length)
@@ -107,12 +160,27 @@ describe('addition of a new note', () => {
 })
 
 describe('deletion of a blog', () => {
+  
+  let login
+
+  beforeEach(async () => {
+    login = await api
+      .post('/api/login')
+      .send({
+        'username': 'root',
+        'password': 'sekret'
+      })
+  })
+
   // vérifie qu'une requête HTTP DELETE à l'URL /api/blogs/:id supprime avec succès un article de blog (4.13)
   test('Test du Delete', async () => {
     const blogsAtStart = await helper.blogsInDb()
     const blogToDelete = blogsAtStart[0]
 
-    await api.delete(`/api/blogs/${blogToDelete.id}`).expect(204)
+    await api
+      .delete(`/api/blogs/${blogToDelete.id}`)
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .expect(204)
 
     const blogsAtEnd = await helper.blogsInDb()
     expect(blogsAtEnd).toHaveLength(helper.initialBlogs.length - 1)
